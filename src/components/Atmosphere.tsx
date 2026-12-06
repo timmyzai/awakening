@@ -14,7 +14,7 @@ const assets = import.meta.glob<string>("../assets/backgrounds/*.webp", {
 const artByScene = {
   title: "title",
   graduation: "graduation",
-  transition: "title",
+  transition: "hub",
   awakening: "title",
   event: "mentor",
   mentor: "mentor",
@@ -161,4 +161,98 @@ export function Atmosphere({ scene, reduced, gold }: { scene: Scene; reduced: bo
 
 export function Impact({ power = "normal" }: { power?: "normal" | "gold" }) {
   return <div className={`impact impact--${power}`} aria-hidden="true"><i /><i /><i /></div>
+}
+
+const tunnelColors = ["#5ce6ff", "#8278ff", "#ee72ff", "#77ffc9", "#ffd487", "#61a3ff"]
+
+export function TransitTunnel({ rate, blocked }: { rate: 1 | 2; blocked: boolean }) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const elapsed = useRef(0)
+
+  useEffect(() => {
+    const element = canvas.current
+    const context = element?.getContext("2d")
+    if (!element || !context) return
+
+    let width = 0
+    let height = 0
+    let frame = 0
+    let last = 0
+    const mobile = matchMedia("(pointer: coarse)").matches
+
+    function resize() {
+      if (!element || !context) return
+      width = element.clientWidth
+      height = element.clientHeight
+      const density = Math.min(devicePixelRatio, mobile ? 1.2 : 1.5)
+      element.width = Math.round(width * density)
+      element.height = Math.round(height * density)
+      context.setTransform(density, 0, 0, density, 0, 0)
+    }
+
+    function draw(now: number) {
+      if (!context) return
+      if (last && !blocked) elapsed.current += Math.min(now - last, 34) * rate
+      last = now
+      const time = elapsed.current
+      const radius = Math.hypot(width, height) * 0.58
+      const acceleration = 0.00031 + Math.min(time, 3300) * 0.000000085
+      context.clearRect(0, 0, width, height)
+      context.save()
+      context.translate(width / 2, height * 0.45)
+      context.rotate(Math.sin(time / 1200) * 0.12)
+
+      for (let index = 0; index < 8; index++) {
+        const depth = (index / 8 + time * acceleration) % 1
+        const distance = radius * depth ** 2.6
+        context.globalAlpha = depth * (1 - depth) * 0.7
+        context.strokeStyle = tunnelColors[index % tunnelColors.length]
+        context.lineWidth = 1
+        context.beginPath()
+        for (let side = 0; side < 6; side++) {
+          const angle = side * Math.PI / 3 + Math.PI / 6
+          context.lineTo(Math.cos(angle) * distance, Math.sin(angle) * distance * 0.8)
+        }
+        context.closePath()
+        context.stroke()
+      }
+
+      const streaks = mobile ? 71 : 128
+      for (let index = 0; index < streaks; index++) {
+        const angle = index * 2.39996
+        const depth = (index * 0.618034 + time * acceleration * (1 + index % 5 * 0.09)) % 1
+        const distance = radius * depth ** 2.2
+        const tail = Math.max(0, distance - (radius * (0.08 + depth * 0.13)))
+        const x = Math.cos(angle)
+        const y = Math.sin(angle)
+        const color = tunnelColors[index % tunnelColors.length]
+        context.globalAlpha = Math.min(0.8, depth * (1 - depth) * 2.8)
+        context.strokeStyle = color
+        context.fillStyle = color
+        context.lineWidth = 0.7 + depth * 2.1
+        context.beginPath()
+        context.moveTo(x * tail, y * tail)
+        context.lineTo(x * distance, y * distance)
+        context.stroke()
+        if (index % 6 === 0) context.fillRect(x * distance, y * distance, 2.5 + depth * 6, 1.5 + depth * 2)
+      }
+      context.restore()
+      if (!blocked) frame = requestAnimationFrame(draw)
+    }
+
+    function drawAtSize() {
+      resize()
+      if (blocked) draw(performance.now())
+    }
+
+    drawAtSize()
+    if (!blocked) frame = requestAnimationFrame(draw)
+    window.addEventListener("resize", drawAtSize)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener("resize", drawAtSize)
+    }
+  }, [blocked, rate])
+
+  return <canvas className="transit-tunnel" ref={canvas} aria-hidden="true" />
 }

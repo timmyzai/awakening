@@ -3,7 +3,7 @@ import type { Sound } from "../audio"
 import { missionConfig, opening, timing, type MissionId, type OpeningScene } from "../config/game.config"
 import { zh } from "../config/zh-CN"
 import { Button, type PlaySound } from "./Controls"
-import { Impact } from "./Atmosphere"
+import { Impact, TransitTunnel } from "./Atmosphere"
 import { Icon, Sigil } from "./Symbols"
 
 interface SceneControls {
@@ -12,14 +12,30 @@ interface SceneControls {
   play: PlaySound
   cue: (sound: Sound) => void
   reduced: boolean
+  rate: 1 | 2
+  blocked: boolean
 }
 
-function useTimeout(callback: () => void, duration: number | null) {
+interface Playback {
+  auto: boolean
+  toggleAuto: () => void
+  toggleSpeed: () => void
+}
+
+function usePlaybackTimer(callback: () => void, duration: number | null, rate: number, paused: boolean, step = 0) {
+  const target = useRef(callback)
+  const clock = useRef({ step, elapsed: 0 })
+  useEffect(() => { target.current = callback }, [callback])
   useEffect(() => {
-    if (duration === null) return
-    const id = window.setTimeout(callback, duration)
-    return () => window.clearTimeout(id)
-  }, [callback, duration])
+    if (clock.current.step !== step) clock.current = { step, elapsed: 0 }
+    if (duration === null || paused) return
+    const start = performance.now()
+    const id = window.setTimeout(() => target.current(), Math.max(0, duration - clock.current.elapsed) / rate)
+    return () => {
+      window.clearTimeout(id)
+      clock.current.elapsed += (performance.now() - start) * rate
+    }
+  }, [duration, paused, rate, step])
 }
 
 export function Title({ start, play }: { start: () => void; play: PlaySound }) {
@@ -41,42 +57,50 @@ export function Title({ start, play }: { start: () => void; play: PlaySound }) {
   </section>
 }
 
-export function StoryFrame({ children, play, skip }: { children: ReactNode; play: PlaySound; skip?: () => void }) {
+function StoryFrame({ children, play, skip }: {
+  children: ReactNode
+  play: PlaySound
+  skip: () => void
+}) {
   return <section className="story-shell" aria-labelledby="scene-title">
     <div className="letterbox" aria-hidden="true" />
     {children}
-    {skip && <div className="skip-control"><Button className="ghost" onClick={skip} play={play}>{zh.skip}<Icon name="arrow" size={15} /></Button></div>}
+    <div className="skip-control">
+      <Button className="ghost" onClick={skip} play={play}>{zh.skip}<Icon name="arrow" size={15} /></Button>
+    </div>
   </section>
 }
 
-export function Dialogue({ lines, speaker, heading, subtitle, mark, reduced, cue, play, finish, finalLabel, nominal = 0 }: {
+function Dialogue({ lines, speaker, heading, subtitle, mark, reduced, cue, play, finish, finalLabel, nominal, playback, rate, blocked }: {
   lines: readonly string[]
   speaker: string
   heading: string
-  subtitle?: string
+  subtitle?: ReactNode
   mark?: ReactNode
   reduced: boolean
   cue: (sound: Sound) => void
   play: PlaySound
   finish: () => void
   finalLabel?: string
-  nominal?: number
+  nominal: number
+  playback: Playback
+  rate: 1 | 2
+  blocked: boolean
 }) {
   const [line, setLine] = useState(0)
   const [visible, setVisible] = useState(0)
-  const [startedAt] = useState(() => performance.now())
   const shown = Array.from(lines[line])
   const ready = reduced || visible >= shown.length
   const advanceRef = useRef<() => void>(() => {})
 
   useEffect(() => {
-    if (reduced || visible >= shown.length) return
+    if (blocked || reduced || visible >= shown.length) return
     const id = window.setTimeout(() => {
       setVisible(visible + 1)
       if (visible % 3 === 0) cue("type")
-    }, 46)
+    }, 46 / rate)
     return () => window.clearTimeout(id)
-  }, [cue, reduced, shown.length, visible])
+  }, [blocked, cue, rate, reduced, shown.length, visible])
 
   function advance() {
     if (!ready) {
@@ -95,6 +119,9 @@ export function Dialogue({ lines, speaker, heading, subtitle, mark, reduced, cue
     advanceRef.current = advance
   })
 
+  const readingTime = Math.max(1850, nominal / lines.length - (reduced ? 0 : shown.length * 46))
+  usePlaybackTimer(advance, ready ? readingTime : null, rate, !playback.auto || blocked, line)
+
   useEffect(() => {
     function handleKey(event: KeyboardEvent) {
       if (event.repeat || event.altKey || event.ctrlKey || event.metaKey || document.querySelector("dialog[open]")) return
@@ -108,60 +135,130 @@ export function Dialogue({ lines, speaker, heading, subtitle, mark, reduced, cue
     return () => window.removeEventListener("keydown", handleKey)
   }, [play])
 
-  const progressStyle = nominal ? { animationDuration: `${nominal}ms`, animationDelay: `-${Math.max(0, performance.now() - startedAt)}ms` } : undefined
-
   return <div className="story-copy">
     {mark && <div className="story-mark">{mark}</div>}
     <p className="eyebrow"><span />{speaker}</p>
     <h1 id="scene-title">{heading}</h1>
     {subtitle && <p className="story-subtitle">{subtitle}</p>}
     <div className="dialogue frame" onClick={event => {
-      if ((event.target as HTMLElement).closest("button")) return
+      if ((event.target as Element).closest("button, .playback-group")) return
       play("click")
       advance()
     }}>
+      <div className="playback-group" role="group" aria-label={zh.playback}>
+        <button type="button" className="playback-toggle" data-active={playback.auto} title={playback.auto ? zh.pauseAuto : zh.autoPlay}
+          aria-label={playback.auto ? zh.pauseAuto : zh.autoPlay} onClick={() => {
+            play("click")
+            playback.toggleAuto()
+          }}><i className="auto-indicator" aria-hidden="true" />{playback.auto ? zh.auto : zh.manual}</button>
+        <button type="button" className="playback-toggle rate-control" data-active={rate === 2}
+          title={rate === 1 ? zh.doubleSpeed : zh.normalSpeed} aria-label={rate === 1 ? zh.doubleSpeed : zh.normalSpeed}
+          onClick={() => { play("click"); playback.toggleSpeed() }}><Icon name="fastForward" size={14} /><span>{rate}×</span></button>
+      </div>
       <p className="sr-only" aria-live="polite">{lines[line]}</p>
       <p aria-hidden="true" className="dialogue-text">{ready ? lines[line] : shown.slice(0, visible).join("")}<span className="dialogue-caret" /></p>
       <div className="dialogue-controls">
         <div className="dialogue-dots" aria-hidden="true">{lines.map((_, index) => <i key={index} className={index <= line ? "lit" : ""} />)}</div>
         <Button className="ghost" play={play} onClick={advance}>{line === lines.length - 1 && finalLabel ? finalLabel : zh.continue}<Icon name="arrow" size={16} /></Button>
       </div>
-      {progressStyle && <span key={line} className="dialogue-light" style={progressStyle} aria-hidden="true" />}
     </div>
   </div>
 }
 
-export function Opening({ scene, finish, skip, play, cue, reduced }: SceneControls & { scene: OpeningScene }) {
-  const auto = scene === "transition" || scene === "event"
-  useTimeout(finish, auto ? (reduced ? 2100 : opening[scene].pacing) : null)
+export function Opening({ scene, finish, skip, play, cue, reduced, rate, blocked, playback, playerName }: SceneControls & {
+  scene: OpeningScene
+  playerName: string
+  playback: Playback
+}) {
+  usePlaybackTimer(finish, scene === "event" ? (reduced ? 2100 : opening[scene].pacing) : null, rate, !playback.auto || blocked)
 
   useEffect(() => {
     const introCue = { graduation: "complete", transition: "charge", awakening: "notify", event: "reveal", mentor: "portal" } as const
     cue(introCue[scene])
   }, [cue, scene])
 
-  if (scene === "transition" || scene === "event") {
-    const event = scene === "event"
+  if (scene === "transition") {
+    return <WorldEntry finish={finish} skip={skip} play={play} cue={cue} reduced={reduced}
+      rate={rate} blocked={blocked} playback={playback} playerName={playerName} />
+  }
+
+  if (scene === "event") {
     return <StoryFrame play={play} skip={skip}>
       <Impact />
       <div className="ceremony ceremony--event">
         <Sigil ornate />
-        <p className="eyebrow">{event ? zh.event : zh.system}</p>
-        <h1 id="scene-title">{event ? zh.eventName : zh.transition}</h1>
+        <p className="eyebrow">{zh.event}</p>
+        <h1 id="scene-title">{zh.eventName}</h1>
         <Button className="ghost" play={play} onClick={finish}>{zh.continue}<Icon name="arrow" size={16} /></Button>
       </div>
     </StoryFrame>
   }
+
+  const lines = opening[scene].lines
 
   return <StoryFrame play={play} skip={skip}>
     {scene === "awakening" && <Impact />}
     <Dialogue
       heading={scene === "graduation" ? zh.graduation : scene === "mentor" ? zh.mentor : zh.awakening}
       speaker={scene === "graduation" ? zh.achievement : scene === "mentor" ? zh.mentorLevel : zh.system}
-      subtitle={scene === "graduation" ? `「${zh.graduate}」` : scene === "mentor" ? zh.mentorEnglish : undefined}
+      subtitle={scene === "graduation" ? `「${zh.graduate}」` : scene === "mentor" ? <span lang="en" aria-hidden="true">{zh.mentorEnglish}</span> : undefined}
       mark={scene === "graduation" ? <Sigil ornate /> : undefined}
-      lines={opening[scene].lines} nominal={opening[scene].pacing}
+      lines={scene === "graduation" && playerName ? [zh.welcome(playerName), ...lines.slice(1)] : lines}
+      nominal={opening[scene].pacing} playback={playback} rate={rate} blocked={blocked}
       play={play} cue={cue} reduced={reduced} finish={finish} />
+  </StoryFrame>
+}
+
+const entryBeats = [
+  { duration: 850, sound: "notify" },
+  { duration: 950, sound: "notify" },
+  { duration: 950, sound: "notify" },
+  { duration: 650, sound: "portal" },
+  { duration: 950, sound: "reveal" },
+  { duration: 1750, sound: null },
+] as const
+
+function WorldEntry({ finish, skip, play, cue, reduced, rate, blocked, playback, playerName }: SceneControls & {
+  playerName: string
+  playback: Playback
+}) {
+  const [step, setStep] = useState(0)
+  const arrived = step >= 5
+  const reconstructing = step === 4
+  const beat = entryBeats[step]
+  const copy = zh.worldEntry
+
+  usePlaybackTimer(() => {
+    if (arrived) {
+      finish()
+      return
+    }
+    setStep(step + 1)
+    if (beat.sound) cue(beat.sound)
+  }, beat.duration * (reduced ? 0.65 : 1), rate, blocked || (arrived && !playback.auto), step)
+
+  return <StoryFrame play={play} skip={skip}>
+    <div className={`world-entry ${arrived ? "world-entry--arrival" : reconstructing ? "world-entry--rebuild" : ""}`}>
+      {!reduced && step < 4 && <TransitTunnel rate={rate} blocked={blocked} />}
+      {reconstructing && !reduced && <div className="world-flash" aria-hidden="true" />}
+      {step >= 4 && !reduced && <div className="world-pixels" aria-hidden="true" />}
+
+      <div className="world-entry-content">
+        <Sigil ornate />
+        <p className="eyebrow">{copy.signal}</p>
+        <h1 id="scene-title">{arrived ? copy.arrived : zh.transition}</h1>
+        <p aria-live="polite">{arrived ? copy.welcome(playerName) : reconstructing ? copy.reconstructing : copy.syncing}</p>
+        {arrived && <Button className="primary" play={play} onClick={finish}>{copy.enter}<Icon name="arrow" size={16} /></Button>}
+      </div>
+
+      <ul className="sense-checks frame" aria-label={copy.syncing}>
+        {copy.senses.map((sense, index) => <li key={sense}>
+          <span>{sense}</span><strong className={step > index ? "sense-ready" : ""}>
+            {step > index ? <><Icon name="check" size={14} />{copy.confirmed}</> : copy.calibrating}
+          </strong>
+        </li>)}
+      </ul>
+    </div>
   </StoryFrame>
 }
 
@@ -180,8 +277,8 @@ export function Invitation({ accept, play, cue }: { accept: () => void; play: Pl
   </section>
 }
 
-export function Acceptance({ finish, skip, play, cue, reduced }: SceneControls) {
-  useTimeout(finish, reduced ? 1050 : timing.accept)
+export function Acceptance({ finish, skip, play, cue, reduced, rate, blocked }: SceneControls) {
+  usePlaybackTimer(finish, reduced ? 1050 : timing.accept, rate, blocked)
   useEffect(() => { cue("accept") }, [cue])
 
   return <StoryFrame play={play} skip={skip}>
@@ -194,24 +291,17 @@ export function Acceptance({ finish, skip, play, cue, reduced }: SceneControls) 
   </StoryFrame>
 }
 
-export function Completion({ missionId, finish, skip, play, cue, reduced }: SceneControls & { missionId: MissionId }) {
+export function Completion({ missionId, finish, skip, play, cue, reduced, rate, blocked }: SceneControls & { missionId: MissionId }) {
   const [unlocked, setUnlocked] = useState(false)
   const [count, setCount] = useState(missionId - 1)
 
-  useEffect(() => {
-    cue("complete")
-    const counter = window.setTimeout(() => setCount(missionId), reduced ? 270 : 920)
-    const lock = missionId < 3 ? window.setTimeout(() => {
-      setUnlocked(true)
-      cue("shatter")
-    }, reduced ? 700 : timing.nextMission) : undefined
-    return () => {
-      window.clearTimeout(counter)
-      window.clearTimeout(lock)
-    }
-  }, [cue, missionId, reduced])
-
-  useTimeout(finish, reduced ? 1550 : timing.missionComplete)
+  useEffect(() => { cue("complete") }, [cue])
+  usePlaybackTimer(() => setCount(missionId), count !== missionId ? (reduced ? 270 : 920) : null, rate, blocked)
+  usePlaybackTimer(() => {
+    setUnlocked(true)
+    cue("shatter")
+  }, missionId < 3 && !unlocked ? (reduced ? 700 : timing.nextMission) : null, rate, blocked)
+  usePlaybackTimer(finish, reduced ? 1550 : timing.missionComplete, rate, blocked)
 
   return <StoryFrame play={play} skip={skip}>
     <Impact key={unlocked ? "unlock" : "complete"} />
@@ -229,21 +319,21 @@ export function Completion({ missionId, finish, skip, play, cue, reduced }: Scen
   </StoryFrame>
 }
 
-export function Advancement({ finish, skip, play, cue, reduced }: SceneControls) {
+const advancementBeats = [
+  { duration: 2300, sound: "notify" },
+  { duration: 2600, sound: "charge" },
+  { duration: 3500, sound: "advance" },
+] as const
+
+export function Advancement({ finish, skip, play, cue, reduced, rate, blocked }: SceneControls) {
   const [step, setStep] = useState(0)
-
-  useEffect(() => {
-    const speed = reduced ? 0.42 : 1
-    cue("charge")
-    const handles = [
-      window.setTimeout(() => { setStep(1); cue("notify") }, 2300 * speed),
-      window.setTimeout(() => { setStep(2); cue("charge") }, 4900 * speed),
-      window.setTimeout(() => { setStep(3); cue("advance") }, 8400 * speed),
-    ]
-    return () => handles.forEach(window.clearTimeout)
-  }, [cue, reduced])
-
-  useTimeout(finish, reduced ? 5300 : timing.advancement)
+  const beat = advancementBeats[step]
+  useEffect(() => { cue("charge") }, [cue])
+  usePlaybackTimer(() => {
+    setStep(step + 1)
+    cue(beat.sound)
+  }, beat ? beat.duration * (reduced ? 0.42 : 1) : null, rate, blocked, step)
+  usePlaybackTimer(finish, reduced ? 5300 : timing.advancement, rate, blocked)
 
   return <StoryFrame play={play} skip={skip}>
     {step === 3 && <Impact power="gold" />}
@@ -257,10 +347,15 @@ export function Advancement({ finish, skip, play, cue, reduced }: SceneControls)
   </StoryFrame>
 }
 
-export function Apprentice({ finish, skip, play, cue, reduced }: SceneControls) {
+export function Apprentice({ finish, skip, play, cue, reduced, rate, blocked, playback, playerName }: SceneControls & {
+  playback: Playback
+  playerName: string
+}) {
+  const lines = zh.story.apprentice
   return <StoryFrame play={play} skip={skip}>
     <Dialogue speaker={zh.mentor} heading={zh.apprenticeTitle} subtitle={`${zh.rookie} → ${zh.apprentice}`}
-      lines={zh.story.apprentice} mark={<Sigil ornate />}
+      lines={playerName ? [zh.farewell(playerName), ...lines.slice(1)] : lines} mark={<Sigil ornate />}
+      nominal={15_000} playback={playback} rate={rate} blocked={blocked}
       play={play} cue={cue} reduced={reduced} finish={finish} finalLabel={zh.next} />
   </StoryFrame>
 }

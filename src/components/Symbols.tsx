@@ -5,6 +5,7 @@ const paths = {
   mute: "M3 9v6h4l5 4V5L7 9H3Z M16 9l5 6 M21 9l-5 6",
   settings: "M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M19 5l-2 2 M7 17l-2 2 M12 5l7 7-7 7-7-7Z M12 10l2 2-2 2-2-2Z",
   arrow: "M4 12h15 M13 6l6 6-6 6",
+  fastForward: "m5 6 6 6-6 6m8-12 6 6-6 6",
   back: "M20 12H5 M11 6l-6 6 6 6",
   lock: "M8 11V8a4 4 0 1 1 8 0v3 M6 11h12v9H6z M12 14v3",
   check: "m5 12 5 5L20 7",

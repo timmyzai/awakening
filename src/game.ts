@@ -8,6 +8,7 @@ export interface CustomMission {
 
 export interface Progress {
   version: 1
+  playerName: string
   introCompleted: boolean
   questAccepted: boolean
   completedMissionIds: MissionId[]
@@ -16,6 +17,8 @@ export interface Progress {
   classUnlocked: boolean
   audioPreference: boolean
   reducedFXPreference: boolean
+  autoAdvance: boolean
+  playbackSpeed: 1 | 2
 }
 
 export interface Game {
@@ -28,6 +31,7 @@ export interface Game {
 
 export type Action =
   | { type: "start" }
+  | { type: "savePlayerName"; name: string }
   | { type: "finishScene"; visit: number }
   | { type: "skip"; visit: number }
   | { type: "acceptQuest" }
@@ -37,6 +41,8 @@ export type Action =
   | { type: "saveCustomMission"; value: CustomMission }
   | { type: "toggleAudio" }
   | { type: "toggleEffects" }
+  | { type: "toggleAutoAdvance" }
+  | { type: "togglePlaybackSpeed" }
   | { type: "replayIntro" }
   | { type: "replayFinal" }
   | { type: "resetProgress" }
@@ -44,9 +50,17 @@ export type Action =
 const storageKey = "awakening.progress"
 const emptyMission: CustomMission = { name: "", description: "", goal: "" }
 
+export const maxNameLength = 16
+const nameCharacters = new Intl.Segmenter("zh-CN", { granularity: "grapheme" })
+
+export function playerNameLength(name: string): number {
+  return Array.from(nameCharacters.segment(name)).length
+}
+
 export function newProgress(): Progress {
   return {
     version: 1,
+    playerName: "",
     introCompleted: false,
     questAccepted: false,
     completedMissionIds: [],
@@ -55,6 +69,8 @@ export function newProgress(): Progress {
     classUnlocked: false,
     audioPreference: true,
     reducedFXPreference: false,
+    autoAdvance: true,
+    playbackSpeed: 1,
   }
 }
 
@@ -75,6 +91,11 @@ export function loadProgress(): { progress: Progress; storageAvailable: boolean 
     progress.introCompleted = progress.questAccepted || data.introCompleted === true
     progress.audioPreference = data.audioPreference !== false
     progress.reducedFXPreference = data.reducedFXPreference === true
+    if (typeof data.playerName === "string" && playerNameLength(data.playerName.trim()) <= maxNameLength) {
+      progress.playerName = data.playerName.trim()
+    }
+    progress.autoAdvance = data.autoAdvance !== false
+    progress.playbackSpeed = data.playbackSpeed === 2 ? 2 : 1
 
     if (progress.questAccepted && Array.isArray(data.completedMissionIds)) {
       for (const id of missionIds) {
@@ -156,7 +177,13 @@ export function updateGame(game: Game, action: Action): Game {
   const { scene, progress, missionId } = game
   switch (action.type) {
     case "start":
-      return scene === "title" ? enter(game, "graduation") : game
+      return scene === "title" && progress.playerName ? enter(game, "graduation") : game
+    case "savePlayerName": {
+      const playerName = action.name.trim()
+      return playerName && playerNameLength(playerName) <= maxNameLength && playerName !== progress.playerName
+        ? { ...game, progress: { ...progress, playerName } }
+        : game
+    }
     case "finishScene":
     case "skip":
       return action.visit === game.visit ? finishScene(game, action.type === "skip") : game
@@ -190,6 +217,10 @@ export function updateGame(game: Game, action: Action): Game {
       return { ...game, progress: { ...progress, audioPreference: !progress.audioPreference } }
     case "toggleEffects":
       return { ...game, progress: { ...progress, reducedFXPreference: !progress.reducedFXPreference } }
+    case "toggleAutoAdvance":
+      return { ...game, progress: { ...progress, autoAdvance: !progress.autoAdvance } }
+    case "togglePlaybackSpeed":
+      return { ...game, progress: { ...progress, playbackSpeed: progress.playbackSpeed === 1 ? 2 : 1 } }
     case "replayIntro":
       return scene === "hub" || scene === "invitation" ? enter(game, "graduation", { replay: true }) : game
     case "replayFinal":
@@ -200,8 +231,11 @@ export function updateGame(game: Game, action: Action): Game {
         missionId: 1,
         progress: {
           ...newProgress(),
+          playerName: progress.playerName,
           audioPreference: progress.audioPreference,
           reducedFXPreference: progress.reducedFXPreference,
+          autoAdvance: progress.autoAdvance,
+          playbackSpeed: progress.playbackSpeed,
         },
       })
   }

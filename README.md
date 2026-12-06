@@ -13,7 +13,7 @@ npm run build
 npm run preview
 ```
 
-Click, tap, or use Enter or Space to advance dialogue. The header provides audio and effects controls. Progress reset is available in settings.
+Enter a hero name to start. Story dialogue advances automatically by default, with controls for manual progression and 2× playback. Click, tap, or use Enter or Space to advance manually. The first mission includes a copyable one-page requirements brief to share with the mentor. Change the hero name, audio, effects, and playback preferences in settings.
 
 ## Publish on GitHub Pages
 

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { motion, useReducedMotion } from "motion/react"
 import { GameAudio, type Sound } from "./audio"
 import { Atmosphere, preloadArt } from "./components/Atmosphere"
-import { Button, Modal } from "./components/Controls"
+import { Button, Modal, PlayerNameDialog } from "./components/Controls"
 import { Hub, Mission } from "./components/Quest"
 import { Acceptance, Advancement, Apprentice, Completion, Invitation, Opening, Title } from "./components/Story"
 import { Icon, Sigil } from "./components/Symbols"
@@ -17,7 +17,10 @@ export function App() {
   const [storageAvailable, setStorageAvailable] = useState(loaded.storageAvailable)
   const [departing, setDeparting] = useState(false)
   const portalTimer = useRef<number | undefined>(undefined)
-  const [panel, setPanel] = useState<null | "settings" | "reset">(null)
+  const [panel, setPanel] = useState<null | "settings" | "reset" | "register" | "rename">(
+    () => loaded.progress.introCompleted && !loaded.progress.playerName ? "rename" : null,
+  )
+  const [visible, setVisible] = useState(() => !document.hidden)
   const content = useRef<HTMLElement>(null)
   const [audio] = useState(() => {
     const player = new GameAudio()
@@ -76,6 +79,7 @@ export function App() {
     }
     function visibility() {
       audio.setVisible(!document.hidden)
+      setVisible(!document.hidden)
     }
 
     window.addEventListener("pointerdown", gesture, true)
@@ -92,7 +96,7 @@ export function App() {
     }
   }, [audio])
 
-  function start() {
+  function beginAdventure() {
     if (portalTimer.current !== undefined) return
     audio.activate()
     cue("portal")
@@ -105,7 +109,21 @@ export function App() {
       portalTimer.current = undefined
       setDeparting(false)
       send({ type: "start" })
-    }, 680)
+    }, 680 / latest.current.progress.playbackSpeed)
+  }
+
+  function start() {
+    if (latest.current.progress.playerName) {
+      beginAdventure()
+    } else {
+      setPanel("register")
+    }
+  }
+
+  function saveName(name: string) {
+    send({ type: "savePlayerName", name })
+    setPanel(null)
+    if (panel === "register") beginAdventure()
   }
 
   function toggleAudio() {
@@ -119,9 +137,14 @@ export function App() {
     send(action)
   }
 
-  const controls = { finish, skip, play, cue, reduced }
+  const controls = { finish, skip, play, cue, reduced, rate: progress.playbackSpeed, blocked: !visible || panel !== null }
+  const playback = {
+    auto: progress.autoAdvance,
+    toggleAuto: () => { send({ type: "toggleAutoAdvance" }) },
+    toggleSpeed: () => { send({ type: "togglePlaybackSpeed" }) },
+  }
   const sceneContent = (() => {
-    if (isOpening(scene)) return <Opening scene={scene} {...controls} />
+    if (isOpening(scene)) return <Opening scene={scene} playerName={progress.playerName} playback={playback} {...controls} />
 
     switch (scene) {
       case "title": return <Title start={start} play={play} />
@@ -137,11 +160,11 @@ export function App() {
         play={play} />
       case "completion": return <Completion missionId={missionId} {...controls} />
       case "advancement": return <Advancement {...controls} />
-      case "apprentice": return <Apprentice {...controls} />
+      case "apprentice": return <Apprentice playerName={progress.playerName} playback={playback} {...controls} />
     }
   })()
 
-  return <div className={`game game--${scene} ${gold ? "gold" : ""} ${reduced ? "reduced" : ""} ${departing ? "departing" : ""}`}>
+  return <div className={`game game--${scene} ${gold ? "gold" : ""} ${reduced ? "reduced" : ""} ${departing ? "departing" : ""}`} data-speed={progress.playbackSpeed}>
     <Atmosphere scene={scene} reduced={reduced} gold={gold} />
 
     <header className="game-header">
@@ -167,6 +190,9 @@ export function App() {
 
     {panel === "settings" && <Modal title={zh.settings} onClose={() => setPanel(null)} play={play}>
       <div className="settings-list">
+        <Button className="secondary" play={play} onClick={() => setPanel("rename")}>
+          {progress.playerName ? zh.changeName : zh.registration}
+        </Button>
         <Button className="secondary" play={play} onClick={toggleAudio}>
           <Icon name={progress.audioPreference ? "sound" : "mute"} size={17} />{progress.audioPreference ? zh.mute : zh.unmute}
         </Button>
@@ -176,11 +202,24 @@ export function App() {
             send({ type: "toggleEffects" })
           }} />{zh.effects}
         </label>
+        <label className="setting-switch">
+          <input type="checkbox" checked={progress.autoAdvance} onChange={() => {
+            play("click")
+            playback.toggleAuto()
+          }} />{zh.playback} · {zh.auto}
+        </label>
+        <Button className="secondary" play={play} onClick={playback.toggleSpeed}>
+          {zh.playback} · {progress.playbackSpeed}×
+        </Button>
         {(scene === "hub" || scene === "invitation") && <Button className="secondary" play={play} onClick={() => settingsAction({ type: "replayIntro" })}>{zh.replayIntro}</Button>}
         {scene === "hub" && progress.classUnlocked && <Button className="secondary" play={play} onClick={() => settingsAction({ type: "replayFinal" })}>{zh.replayFinal}</Button>}
         {progress.introCompleted && <Button className="secondary" play={play} onClick={() => setPanel("reset")}>{zh.reset}</Button>}
       </div>
     </Modal>}
+
+    {(panel === "register" || panel === "rename") && <PlayerNameDialog
+      name={progress.playerName} starting={panel === "register"} onSave={saveName}
+      onClose={() => setPanel(null)} play={play} />}
 
     {panel === "reset" && <Modal title={zh.reset} onClose={() => setPanel(null)} play={play}>
       <p>{zh.resetQuestion}</p>

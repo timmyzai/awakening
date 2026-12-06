@@ -24,7 +24,7 @@ export type Music = typeof sceneMusic[Scene]
 
 export const opening = {
   graduation: { next: "transition", pacing: 17_000, lines: zh.story.graduation },
-  transition: { next: "awakening", pacing: 6_000 },
+  transition: { next: "awakening" },
   awakening: { next: "event", pacing: 14_000, lines: zh.story.awakening },
   event: { next: "mentor", pacing: 6_000 },
   mentor: { next: "invitation", pacing: 21_000, lines: zh.story.mentor },

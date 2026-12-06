@@ -24,7 +24,9 @@ export function Hub({ progress, open, play }: {
     <div className="hub-hud frame">
       <div className="hero-status">
         <Sigil />
-        <div><span>{zh.player}</span><strong>{progress.classUnlocked ? zh.apprentice : zh.rookie}</strong></div>
+        {progress.playerName
+          ? <div><strong>{progress.playerName}</strong><span>{progress.classUnlocked ? zh.apprentice : zh.rookie}</span></div>
+          : <div><span>{zh.player}</span><strong>{progress.classUnlocked ? zh.apprentice : zh.rookie}</strong></div>}
       </div>
       <div className="hub-progress">
         <div><span>{zh.progress}</span><strong>{count}<small> / 3</small></strong></div>
@@ -68,6 +70,34 @@ export function Hub({ progress, open, play }: {
     </ol>
 
     {active && <Button className="primary hub-cta" play={play} onClick={() => open(active)}>{count === 0 ? zh.viewMission : zh.continueAdventure}<Icon name="arrow" size={18} /></Button>}
+  </section>
+}
+
+function MissionBrief({ play }: { play: PlaySound }) {
+  const [copyStatus, setCopyStatus] = useState<"copied" | "manual" | null>(null)
+  const { brief } = zh
+  const template = [brief.templateName, ...brief.fields.map(([title, prompt]) => `${title}：${prompt}`)].join("\n\n")
+
+  async function copyTemplate() {
+    try {
+      await navigator.clipboard.writeText(template)
+      setCopyStatus("copied")
+    } catch {
+      setCopyStatus("manual")
+    }
+  }
+
+  return <section className="mission-brief" aria-labelledby="brief-title">
+    <h2 id="brief-title">{brief.title}</h2>
+    <p>{brief.introduction}</p>
+    <dl>{brief.fields.map(([title, prompt]) => <div key={title}><dt>{title}</dt><dd>{prompt}</dd></div>)}</dl>
+    <p>{brief.completion}</p>
+    <div className="form-footer">
+      <Button className="secondary" play={play} onClick={() => { void copyTemplate() }}>{brief.copy}</Button>
+      {copyStatus && <span role="status">{copyStatus === "copied" ? brief.copied : brief.copyUnavailable}</span>}
+    </div>
+    {copyStatus === "manual" && <textarea readOnly rows={6} aria-label={brief.templateName} value={template}
+      onFocus={event => event.currentTarget.select()} />}
   </section>
 }
 
@@ -119,6 +149,8 @@ export function Mission({ id, progress, back, complete, save, play }: {
         <ol>{mission.objectives.map(objective => <li key={objective}>{objective}</li>)}</ol>
         <p className="mission-note">{mission.note}</p>
       </div>
+
+      {id === 1 && <MissionBrief play={play} />}
 
       {id === 3 && <form className="custom-mission" onSubmit={submit}>
         <h2>{zh.customTitle}</h2>
